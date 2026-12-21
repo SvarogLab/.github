@@ -1,10 +1,19 @@
 # The checks every pull request and push runs. clippy and the tests run on each arch's own runner
-# for the musl target that ships. musl-tools supplies the `musl-gcc` that crates with a C part
-# (aws-lc-sys among them) build with. The release binaries come from rust-build.yml.
+# for the Linux target that ships, musl unless linux-libc says gnu. The release binaries come from
+# rust-build.yml, which takes the same inputs.
 name: Rust
 
 on:
   workflow_call:
+    inputs:
+      linux-libc:
+        description: "`musl` for a static binary, or `gnu` for a crate linking a system library musl has no build of, such as pcsc-lite."
+        type: string
+        default: musl
+      apt-packages:
+        description: Space-separated Debian packages installed before the Linux build, such as `libpcsclite-dev`.
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -68,7 +77,7 @@ jobs:
       - name: cargo about
         if: hashFiles('about.toml') != ''
         env:
-          NOTICE_TARGETS: x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          NOTICE_TARGETS: x86_64-unknown-linux-${{ inputs.linux-libc }} aarch64-unknown-linux-${{ inputs.linux-libc }}
         run: |
           read -ra targets <<<"$NOTICE_TARGETS"
           cargo about generate --locked --workspace --fail "${targets[@]/#/--target=}" -o /dev/null about.hbs
@@ -79,17 +88,29 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - rust_target: x86_64-unknown-linux-musl
+          - rust_target: x86_64-unknown-linux-${{ inputs.linux-libc }}
             runner: ubuntu-26.04
-          - rust_target: aarch64-unknown-linux-musl
+          - rust_target: aarch64-unknown-linux-${{ inputs.linux-libc }}
             runner: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install the musl toolchain
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      # musl-tools supplies the `musl-gcc` that crates with a C part (aws-lc-sys among them) build with.
+      - name: Install the build packages
+        id: packages
+        env:
+          LINUX_LIBC: ${{ inputs.linux-libc }}
+          APT_PACKAGES: ${{ inputs.apt-packages }}
+        run: |
+          packages=()
+          if [ "$LINUX_LIBC" = musl ]; then packages+=(musl-tools); fi
+          read -ra extra <<<"$APT_PACKAGES"
+          packages+=("${extra[@]}")
+          if [ ${#packages[@]} -gt 0 ]; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          fi
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -101,7 +122,11 @@ jobs:
           key: ${{ matrix.rust_target }}
 
       - name: clippy
-        run: cargo clippy --locked --target ${{ matrix.rust_target }} --all-targets --all-features -- -D warnings
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: cargo clippy --locked --target "$RUST_TARGET" --all-targets --all-features -- -D warnings
 
       - name: test
-        run: cargo test --locked --target ${{ matrix.rust_target }}
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: cargo test --locked --target "$RUST_TARGET"

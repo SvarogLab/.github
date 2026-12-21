@@ -25,11 +25,12 @@ echo musl > "$work/musl-copyright"
 
 target=x86_64-unknown-linux-musl
 out=target/$target/release
-# run_notices: exit status
+# run_notices [libc]: exit status
 run_notices() {
+  local libc=${1:-musl}
   (cd "$work" && env PATH="$bin:$PATH" CARGO_LOG="$work/cargo.log" SYSROOT="$work/sysroot" \
-    MUSL_COPYRIGHT="$work/musl-copyright" RUST_TARGET=$target \
-    NOTICE_TARGETS="x86_64-unknown-linux-musl aarch64-unknown-linux-musl" \
+    MUSL_COPYRIGHT="$work/musl-copyright" RUST_TARGET="x86_64-unknown-linux-$libc" LINUX_LIBC="$libc" \
+    NOTICE_TARGETS="x86_64-unknown-linux-$libc aarch64-unknown-linux-$libc" \
     bash -euo pipefail -c "$notices" >/dev/null 2>&1)
   echo $?
 }
@@ -39,6 +40,10 @@ check "crate notices cover both arches' graphs" \
   "$(cat "$work/cargo.log")"
 check "std notices from the toolchain" "std" "$(cat "$work/$out/COPYRIGHT-rust-std.html")"
 check "musl notices from the musl package" "musl" "$(cat "$work/$out/COPYRIGHT-musl")"
+# glibc is the system's, linked dynamically: the binary carries none of it.
+check "a gnu build has no C library notice" "0 COPYRIGHT-rust-std.html THIRD-PARTY-NOTICES" \
+  "$(run_notices gnu) $(ls "$work/target/x86_64-unknown-linux-gnu/release" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+: > "$work/cargo.log"; run_notices >/dev/null
 
 # run_stage: exit status, then the tar's entries with their modes
 run_stage() {
@@ -56,6 +61,10 @@ check "one tar of the binaries and notices at the TARGETARCH path, modes set" \
   "0 -rw-r--r-- amd64/release/COPYRIGHT-musl -rw-r--r-- amd64/release/COPYRIGHT-rust-std.html -rw-r--r-- amd64/release/THIRD-PARTY-NOTICES -rwxr-xr-x amd64/release/a -rwxr-xr-x amd64/release/b" \
   "$(run_stage | tr '\n' ' ' | sed 's/ $//')"
 check "the tar is all the artifact holds" "binaries-amd64.tar" "$(ls "$work/staged")"
+mv "$work/$out/COPYRIGHT-musl" "$work/musl-notice"
+check "the stage takes the notices the notices step left" \
+  "0 -rw-r--r-- amd64/release/COPYRIGHT-rust-std.html -rw-r--r-- amd64/release/THIRD-PARTY-NOTICES -rwxr-xr-x amd64/release/a -rwxr-xr-x amd64/release/b" \
+  "$(run_stage | tr '\n' ' ' | sed 's/ $//')"
 rm -f "$work/$out/THIRD-PARTY-NOTICES"
 check "no notices, no artifact" "1" "$(run_stage | head -1)"
 

@@ -93,5 +93,11 @@ fixture "$work/check" '*\n'
 check "a check fails on a .dockerignore the release would fail on" "1" "$(bake "$work/check" type=cacheonly 2>/dev/null)"
 
 rm "$work/repo/target/$arch/release/COPYRIGHT-musl"
-check "a missing notice fails" "1" "$(bake "$work/repo" "type=local,dest=$work/repo/out" 2>/dev/null)"
+# Each job stages the notices afresh; earlier bakes here left theirs behind.
+rm -rf "$work/notices"
+check "a build without a C library notice ships the notices it has" "0" "$(bake "$work/repo" "type=local,dest=$work/repo/out")"
+check "only those" "COPYRIGHT-rust-std.html THIRD-PARTY-NOTICES" \
+  "$(ls "$work/repo/out/usr/share/licenses/demo" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+rm -rf "$work/repo/out" "$work/repo/target/$arch/release/THIRD-PARTY-NOTICES"
+check "a missing crate notice fails" "1" "$(bake "$work/repo" "type=local,dest=$work/repo/out" 2>/dev/null)"
 exit $fail

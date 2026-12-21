@@ -86,7 +86,11 @@ check "notices set aside" "COPYRIGHT-musl COPYRIGHT-rust-std.html THIRD-PARTY-NO
 
 n=\$RUNNER_TEMP/notices
 check "downloaded binaries bring their notices" \
-  "release create v0.2.5 a $n/THIRD-PARTY-NOTICES $n/COPYRIGHT-rust-std.html $n/COPYRIGHT-musl --verify-tag --title v0.2.5 --notes-file \$RUNNER_TEMP/notes.md --latest=true --prerelease=false" \
+  "release create v0.2.5 a $n/COPYRIGHT-musl $n/COPYRIGHT-rust-std.html $n/THIRD-PARTY-NOTICES --verify-tag --title v0.2.5 --notes-file \$RUNNER_TEMP/notes.md --latest=true --prerelease=false" \
+  "$(DOWNLOAD=true run v0.2.5 true false a)"
+rm "$work/notices/COPYRIGHT-musl"
+check "binaries without a C library notice bring the notices they have" \
+  "release create v0.2.5 a $n/COPYRIGHT-rust-std.html $n/THIRD-PARTY-NOTICES --verify-tag --title v0.2.5 --notes-file \$RUNNER_TEMP/notes.md --latest=true --prerelease=false" \
   "$(DOWNLOAD=true run v0.2.5 true false a)"
 check "an asset named like a notice fails instead of clashing" "" \
   "$(DOWNLOAD=true run v0.2.5 true false dist/THIRD-PARTY-NOTICES)"
