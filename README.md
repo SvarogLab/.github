@@ -75,6 +75,11 @@ here ships as a new tag, and each repository moves to it in a pull request of it
   and arm64 on the same target as `rust.yml`, with the same `linux-libc` and `apt-packages`, and uploaded as
   `binaries-<arch>` with their notices. A `gnu` binary links the system's glibc and runs where it is no older
   than the runner's.
+- [`windows.yml`](.github/workflows/windows.yml) - clippy and the tests on Windows, for the MSVC target on each
+  arch's own runner; `args` chooses what they cover, such as `-p name`. Code behind `cfg(windows)` compiles to
+  nothing on Linux, so a Windows part of a workspace is checked only here.
+- [`windows-build.yml`](.github/workflows/windows-build.yml) - the Windows release binaries `binaries` names,
+  without `.exe`, uploaded as `binaries-windows-<arch>` with their notices.
 - [`image.yml`](.github/workflows/image.yml) - builds the caller's Dockerfile for amd64 and arm64 from those
   binaries, lays their notices on top at `/usr/share/licenses/<repo>/`, and pushes it as `sha-<commit>` to
   `ghcr.io/<owner>/<repo>`, lowercased. The Dockerfile copies `target/${TARGETARCH}/release/<name>` and compiles
@@ -215,7 +220,25 @@ jobs:
 ```
 
 A repository without binaries leaves out `build`, the image jobs and `download-binaries`; one without a chart
-leaves out `chart` and `download-chart`.
+leaves out `chart` and `download-chart`. One that also ships Windows binaries checks them in every pull request
+and builds them next to `build`; `download-binaries` then unpacks them at `binaries/windows-<arch>/release/`:
+
+```yaml
+  windows:
+    uses: SvarogLab/.github/.github/workflows/windows.yml@v4.0.0
+    with:
+      args: -p example
+
+  windows-build:
+    needs: [release-commit, checks, windows]
+    if: needs.release-commit.outputs.version != ''
+    uses: SvarogLab/.github/.github/workflows/windows-build.yml@v4.0.0
+    with:
+      binaries: example
+      build-args: -p example
+```
+
+and `release` then needs `[release-commit, tag, windows-build]`.
 
 ### Third-party licenses
 
@@ -236,6 +259,9 @@ artifact is one tar of that tree, since the artifact store drops file modes: bin
 - `COPYRIGHT-rust-std.html`, the standard library and what it is built from, as the toolchain ships it.
 - `COPYRIGHT-musl`, the C library the musl target links statically. A `gnu` binary has none: it links the system's
   glibc dynamically.
+
+A Windows binary carries `THIRD-PARTY-NOTICES` for its own crate graph and `COPYRIGHT-rust-std.html`; it links
+the system's C runtime dynamically. `release.yml` attaches its crates' notices as `THIRD-PARTY-NOTICES-windows`.
 
 `image.yml` lays them on top of the image at `/usr/share/licenses/<repo>/` from a build context of their own: the
 Dockerfile and its `.dockerignore` need nothing for them. `release.yml` with `download-binaries` attaches them to
@@ -258,8 +284,8 @@ request from a fork, whose token is read-only, cannot run it.
 
 `tests/*.sh` test the workflows' steps by running them. `tests/image.sh` builds with `docker buildx` and skips the
 builds where there is none; with `TEST_REGISTRY` naming a registry such as `localhost:5000`, it also pushes by
-digest. `tests/chart.sh` needs `helm`. [zizmor](https://docs.zizmor.sh/) audits the workflows for unsafe
-defaults:
+digest. `tests/chart.sh` needs `helm`. CI also runs `tests/windows-build.sh` on a Windows runner, in Git Bash.
+[zizmor](https://docs.zizmor.sh/) audits the workflows for unsafe defaults:
 
 ```sh
 for t in tests/*.sh; do [ "$t" = tests/lib.sh ] || "$t"; done
