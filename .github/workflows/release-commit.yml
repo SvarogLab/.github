@@ -1,0 +1,73 @@
+# Tells a merged release PR from any other push: its subject is `chore: release <version>`, plus the
+# " (#N)" a squash merge appends. The caller builds and releases only when `version` is set, so
+# nothing else that lands on a branch is built.
+name: Release commit
+
+on:
+  workflow_call:
+    outputs:
+      version:
+        description: "The version a `chore: release vX` commit releases, or empty for any other commit."
+        value: ${{ jobs.version.outputs.version }}
+      prerelease:
+        description: "`true` when the version has a pre-release part, such as v1.15.0-alpha.1+sm.1."
+        value: ${{ jobs.version.outputs.prerelease }}
+      latest:
+        description: "`true` when the version is stable and the highest of the stable tags, from whichever branch it is released."
+        value: ${{ jobs.version.outputs.latest }}
+
+permissions: {}
+
+jobs:
+  version:
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      latest: ${{ steps.latest.outputs.latest }}
+    steps:
+      - name: Read the version from the commit subject
+        id: version
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+          REMOTE: ${{ github.server_url }}/${{ github.repository }}
+        # The tag goes on only once the release is built and promoted, so a tag already on this
+        # commit means an earlier run released it: a branch cut from it or a full rerun must not
+        # rebuild it and move the published image.
+        run: |
+          subject=${MESSAGE%%$'\n'*}
+          re='^chore: release (v[0-9][^ ]*)( \(#[0-9]+\))?$'
+          [[ $subject =~ $re ]] || exit 0
+          version=${BASH_REMATCH[1]}
+          refs=$(git ls-remote --tags "$REMOTE" "refs/tags/$version" "refs/tags/$version^{}")
+          tagged=$(tail -1 <<<"$refs" | cut -f1)
+          if [ -n "$tagged" ]; then
+            [ "$tagged" = "$GITHUB_SHA" ] || { echo "::error::$version already tags $tagged, not $GITHUB_SHA"; exit 1; }
+            echo "::notice::$version is already released from $GITHUB_SHA"
+            exit 0
+          fi
+          prerelease=false
+          [[ ${version%%+*} == *-* ]] && prerelease=true
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+      # sort -V orders the +sm.N revisions numerically. A release of an older line is never latest,
+      # so `releases/latest` keeps pointing at the newest line.
+      - name: Tell whether the version is the newest stable release
+        id: latest
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          REMOTE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          [ -n "$VERSION" ] || exit 0
+          if [ "$PRERELEASE" = true ]; then
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tags=$(git ls-remote --tags --refs "$REMOTE" | sed 's|.*refs/tags/||')
+          stable=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(\+.*)?$' <<<"$tags" || true)
+          newest=$(printf '%s\n%s\n' "$stable" "$VERSION" | grep . | sort -V | tail -1)
+          latest=false
+          [ "$newest" = "$VERSION" ] && latest=true
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
