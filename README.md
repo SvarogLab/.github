@@ -58,9 +58,10 @@ that pull request is merged when the next release is prepared.
 ## Shared workflows
 
 Reusable workflows under [`.github/workflows/`](.github/workflows/), called by a version tag:
-`uses: SvarogLab/.github/.github/workflows/<name>.yml@v4.0.0`. A ruleset makes `v*` tags immutable - they can be
-neither moved nor deleted - so a caller always runs exactly the workflows it was last checked against. A change
-here ships as a new tag, and each repository moves to it in a pull request of its own.
+`uses: SvarogLab/.github/.github/workflows/<name>.yml@<version>`, `<version>` being a tag such as `v4.1.0`. A
+ruleset makes `v*` tags immutable - they can be neither moved nor deleted - so a caller always runs exactly the
+workflows it was last checked against. A change here ships as a new tag, and each repository moves to it in a pull
+request of its own.
 
 - [`rust.yml`](.github/workflows/rust.yml) - the checks of every pull request and push: `cargo fmt`,
   `cargo audit`, `cargo deny check licenses bans sources` against the caller's `deny.toml`, the notices rendered
@@ -120,16 +121,16 @@ permissions:
 
 jobs:
   checks:
-    uses: SvarogLab/.github/.github/workflows/rust.yml@v4.0.0
+    uses: SvarogLab/.github/.github/workflows/rust.yml@<version>
 
   release-commit:
     if: github.event_name == 'push'
-    uses: SvarogLab/.github/.github/workflows/release-commit.yml@v4.0.0
+    uses: SvarogLab/.github/.github/workflows/release-commit.yml@<version>
 
   build:
     needs: [release-commit, checks]
     if: needs.release-commit.outputs.version != ''
-    uses: SvarogLab/.github/.github/workflows/rust-build.yml@v4.0.0
+    uses: SvarogLab/.github/.github/workflows/rust-build.yml@<version>
     with:
       binaries: example
 
@@ -137,7 +138,7 @@ jobs:
   # fail on fails the pull request.
   image-check:
     if: github.event_name == 'pull_request'
-    uses: SvarogLab/.github/.github/workflows/image.yml@v4.0.0
+    uses: SvarogLab/.github/.github/workflows/image.yml@<version>
     permissions:
       contents: read
       packages: write
@@ -147,14 +148,14 @@ jobs:
 
   image:
     needs: build
-    uses: SvarogLab/.github/.github/workflows/image.yml@v4.0.0
+    uses: SvarogLab/.github/.github/workflows/image.yml@<version>
     permissions:
       contents: read
       packages: write
 
   promote:
     needs: [release-commit, image]
-    uses: SvarogLab/.github/.github/workflows/promote.yml@v4.0.0
+    uses: SvarogLab/.github/.github/workflows/promote.yml@<version>
     permissions:
       contents: read
       packages: write
@@ -163,7 +164,7 @@ jobs:
 
   chart:
     needs: [release-commit, promote]
-    uses: SvarogLab/.github/.github/workflows/chart.yml@v4.0.0
+    uses: SvarogLab/.github/.github/workflows/chart.yml@<version>
     permissions:
       contents: read
       packages: write
@@ -172,7 +173,7 @@ jobs:
 
   tag:
     needs: [release-commit, chart]
-    uses: SvarogLab/.github/.github/workflows/tag-release.yml@v4.0.0
+    uses: SvarogLab/.github/.github/workflows/tag-release.yml@<version>
     permissions:
       contents: write
     with:
@@ -180,7 +181,7 @@ jobs:
 
   release:
     needs: [release-commit, tag]
-    uses: SvarogLab/.github/.github/workflows/release.yml@v4.0.0
+    uses: SvarogLab/.github/.github/workflows/release.yml@<version>
     permissions:
       contents: write
     with:
@@ -209,7 +210,7 @@ permissions:
 
 jobs:
   release-pr:
-    uses: SvarogLab/.github/.github/workflows/release-pr.yml@v4.0.0
+    uses: SvarogLab/.github/.github/workflows/release-pr.yml@<version>
     permissions:
       contents: read
     with:
@@ -225,14 +226,14 @@ and builds them next to `build`; `download-binaries` then unpacks them at `binar
 
 ```yaml
   windows:
-    uses: SvarogLab/.github/.github/workflows/windows.yml@v4.0.0
+    uses: SvarogLab/.github/.github/workflows/windows.yml@<version>
     with:
       args: -p example
 
   windows-build:
     needs: [release-commit, checks, windows]
     if: needs.release-commit.outputs.version != ''
-    uses: SvarogLab/.github/.github/workflows/windows-build.yml@v4.0.0
+    uses: SvarogLab/.github/.github/workflows/windows-build.yml@<version>
     with:
       binaries: example
       build-args: -p example
