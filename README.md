@@ -1,6 +1,7 @@
 # .github
 
-Shared configuration for SvarogLab repositories.
+Shared configuration for the SvarogLab and slipmesh repositories: the reusable workflows under
+[`.github/workflows/`](.github/workflows/), and the Renovate preset described below.
 
 ## Renovate preset
 
@@ -49,45 +50,49 @@ token in `GITHUB_COM_TOKEN`, such as `GITHUB_COM_TOKEN=$(gh auth token)`:
 tests/renovate.sh
 ```
 
-A repository changes any of this for itself by adding keys next to `extends` in its own `renovate.json`.
+A repository changes any of this for itself by adding keys next to `extends` in its own `renovate.json`. This one
+does: the actions its workflows use, and the CI tools they pin as `*_VERSION` variables with a `# renovate:`
+comment, arrive in one pull request. An action update reaches no caller until a release of this repository, so
+that pull request is merged when the next release is prepared.
 
 ## Shared workflows
 
 Reusable workflows under [`.github/workflows/`](.github/workflows/), called by a version tag:
-`uses: SvarogLab/.github/.github/workflows/<name>.yml@v1`. A ruleset makes `v*` tags immutable - they can be
+`uses: SvarogLab/.github/.github/workflows/<name>.yml@v4.0.0`. A ruleset makes `v*` tags immutable - they can be
 neither moved nor deleted - so a caller always runs exactly the workflows it was last checked against. A change
-here ships as a new tag (`v1.1`, then `v1.2`, ...), and each repository moves to it in a pull request of its own.
+here ships as a new tag, and each repository moves to it in a pull request of its own.
 
-- [`rust.yml`](.github/workflows/rust.yml) - `cargo fmt`, `cargo audit`, `cargo deny check licenses bans sources`
-  against the caller's `deny.toml` (a repository without one fails it), and per arch on its own runner clippy, tests
-  and the release build: Linux on the musl target for amd64 and arm64, and, when `windows-args` is set, Windows on the
-  MSVC target for amd64 and arm64. All of them run with `--locked`: the caller commits `Cargo.lock`, and one out of step
-  with `Cargo.toml` fails the run instead of being rewritten in it. Code behind `cfg(windows)` compiles to nothing on
-  Linux, so a Windows part of a workspace is checked only by the Windows job. `binaries` and `windows-binaries` name the
-  binaries each release build uploads as `binaries-*` artifacts. A crate linking a system library that musl has no build
-  of, such as pcsc-lite, sets `linux-libc: gnu` and names the `-dev` package in `apt-packages`.
-- [`release-pr.yml`](.github/workflows/release-pr.yml) - opens the release pull request: the next version `git-cliff`
-  computes from the commits since the last tag, the version files moved to it by the caller's `bump` shell, `Cargo.lock`
-  moved with them where the caller commits one, and `CHANGELOG.md` regenerated. The branch is pushed and the pull
-  request opened as the CI app below, so CI runs on it.
-- [`tag-release.yml`](.github/workflows/tag-release.yml) - tags the merged `chore: release vX.Y.Z` commit on
-  `main`. A tag pushed with `GITHUB_TOKEN` starts no workflow, so the caller releases in the same run.
-- [`image.yml`](.github/workflows/image.yml) - builds the caller's Dockerfile for amd64 and arm64, each on its own
-  runner, from the binaries `rust.yml` built in the same run, and pushes one manifest as
-  `ghcr.io/<owner>/<repo>:<tag>`. The Dockerfile copies `target/${TARGETARCH}/release/<name>` and compiles nothing.
-  With `push: false` a pull request builds the same Dockerfile from empty placeholders for `binaries` and pushes
-  nothing, so a Dockerfile or `.dockerignore` the release would fail on fails there.
-- [`chart.yml`](.github/workflows/chart.yml) - packages the Helm chart in `helm/`, or the directory `path` names, at
-  the tag's version, bare, with the tag as its `appVersion`. A chart whose image defaults to `ghcr.io/<owner>/<repo>`
-  tagged `.Chart.AppVersion` then deploys the image `image.yml` pushed under that tag. It pushes the chart to
-  `oci://ghcr.io/<owner>/<repo>`, where it lands as `ghcr.io/<owner>/<repo>/<chart name>`, beside the image rather
-  than on it.
+- [`rust.yml`](.github/workflows/rust.yml) - the checks of every pull request and push: `cargo fmt`,
+  `cargo audit`, `cargo deny check licenses bans sources` against the caller's `deny.toml`, the notices rendered
+  where the caller has `about.toml`, and clippy and the tests on each arch's own runner for the musl target. All
+  run with `--locked`: the caller commits `Cargo.lock`, and one out of step with `Cargo.toml` fails the run.
+- [`release-commit.yml`](.github/workflows/release-commit.yml) - tells a merged release pull request from any
+  other push. Its `version` output is set only for a `chore: release vX.Y.Z` commit, so nothing else that lands is
+  built; `prerelease` and `latest` say how to mark the release.
+- [`rust-build.yml`](.github/workflows/rust-build.yml) - the release binaries `binaries` names, built for amd64
+  and arm64 on the musl target and uploaded as `binaries-<arch>` with their notices.
+- [`image.yml`](.github/workflows/image.yml) - builds the caller's Dockerfile for amd64 and arm64 from those
+  binaries, lays their notices on top at `/usr/share/licenses/<repo>/`, and pushes it as `sha-<commit>` to
+  `ghcr.io/<owner>/<repo>`, lowercased. The Dockerfile copies `target/${TARGETARCH}/release/<name>` and compiles
+  nothing.
+- [`promote.yml`](.github/workflows/promote.yml) - retags that `sha-<commit>` image as the release, by digest;
+  `+` in the tag becomes `-`.
+- [`chart.yml`](.github/workflows/chart.yml) - packages the Helm chart in `helm/`, or the directory `path`
+  names, at the release's version, bare, with the tag as its `appVersion`, and pushes it to
+  `oci://ghcr.io/<owner>/<repo>`, where it lands as `ghcr.io/<owner>/<repo>/<chart name>`. A chart whose image
+  defaults to `ghcr.io/<owner>/<repo>` tagged `.Chart.AppVersion` deploys the image `promote.yml` tagged.
+- [`tag-release.yml`](.github/workflows/tag-release.yml) - tags the release commit once it is built, so a failed
+  build leaves no tag.
 - [`release.yml`](.github/workflows/release.yml) - creates the GitHub Release for the tag, with the binaries
-  `rust.yml` built in the same run, the chart `chart.yml` packaged in it with `download-chart: true`, and the tag's
+  (`download-binaries`) and their notices, the chart (`download-chart`), or files `prepare` stages, and the tag's
   `CHANGELOG.md` section as its notes.
+- [`release-pr.yml`](.github/workflows/release-pr.yml) - opens the release pull request: the next version
+  `git-cliff` computes from the commits since the last tag, the version files moved to it by the caller's `bump`
+  shell, `Cargo.lock` moved with them where the caller commits one, and `CHANGELOG.md` regenerated. It is pushed
+  and opened as the CI app below, so CI runs on it.
 
-A repository releasing its binaries wires them together like this; `release-pr.yml` is started by hand from
-the Actions tab:
+A repository releasing binaries, an image and a chart wires them together like this; `release-pr.yml` is started
+by hand from the Actions tab, and merging the pull request it opens releases:
 
 ```yaml
 # .github/workflows/ci.yml
@@ -97,34 +102,84 @@ on:
   push:
     branches: [main]
   pull_request:
+  # cargo audit depends on the advisory database, not on the commit.
   schedule:
-    - cron: "0 6 * * *"
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
 
 jobs:
-  rust:
-    uses: SvarogLab/.github/.github/workflows/rust.yml@v1
+  checks:
+    uses: SvarogLab/.github/.github/workflows/rust.yml@v4.0.0
+
+  release-commit:
+    if: github.event_name == 'push'
+    uses: SvarogLab/.github/.github/workflows/release-commit.yml@v4.0.0
+
+  build:
+    needs: [release-commit, checks]
+    if: needs.release-commit.outputs.version != ''
+    uses: SvarogLab/.github/.github/workflows/rust-build.yml@v4.0.0
     with:
       binaries: example
 
-  tag:
-    needs: rust
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: SvarogLab/.github/.github/workflows/tag-release.yml@v1
+  # Builds the image from placeholders and pushes nothing, so a Dockerfile the release build would
+  # fail on fails the pull request.
+  image-check:
+    if: github.event_name == 'pull_request'
+    uses: SvarogLab/.github/.github/workflows/image.yml@v4.0.0
     permissions:
-      contents: write
+      contents: read
+      packages: write
+    with:
+      push: false
+      binaries: example
 
-  release:
-    needs: tag
-    if: needs.tag.outputs.tag != ''
-    uses: SvarogLab/.github/.github/workflows/release.yml@v1
+  image:
+    needs: build
+    uses: SvarogLab/.github/.github/workflows/image.yml@v4.0.0
+    permissions:
+      contents: read
+      packages: write
+
+  promote:
+    needs: [release-commit, image]
+    uses: SvarogLab/.github/.github/workflows/promote.yml@v4.0.0
+    permissions:
+      contents: read
+      packages: write
+    with:
+      tag: ${{ needs.release-commit.outputs.version }}
+
+  chart:
+    needs: [release-commit, promote]
+    uses: SvarogLab/.github/.github/workflows/chart.yml@v4.0.0
+    permissions:
+      contents: read
+      packages: write
+    with:
+      tag: ${{ needs.release-commit.outputs.version }}
+
+  tag:
+    needs: [release-commit, chart]
+    uses: SvarogLab/.github/.github/workflows/tag-release.yml@v4.0.0
     permissions:
       contents: write
     with:
-      tag: ${{ needs.tag.outputs.tag }}
+      version: ${{ needs.release-commit.outputs.version }}
+
+  release:
+    needs: [release-commit, tag]
+    uses: SvarogLab/.github/.github/workflows/release.yml@v4.0.0
+    permissions:
+      contents: write
+    with:
+      tag: ${{ needs.release-commit.outputs.version }}
+      latest: ${{ needs.release-commit.outputs.latest == 'true' }}
+      prerelease: ${{ needs.release-commit.outputs.prerelease == 'true' }}
       download-binaries: true
+      download-chart: true
       prepare: cp binaries/amd64/release/example example-linux-amd64
       assets: example-linux-amd64
 ```
@@ -145,7 +200,7 @@ permissions:
 
 jobs:
   release-pr:
-    uses: SvarogLab/.github/.github/workflows/release-pr.yml@v1
+    uses: SvarogLab/.github/.github/workflows/release-pr.yml@v4.0.0
     permissions:
       contents: read
     with:
@@ -155,61 +210,55 @@ jobs:
       CI_APP_PRIVATE_KEY: ${{ secrets.CI_APP_PRIVATE_KEY }}
 ```
 
-The daily `schedule` run matters because an advisory published against a locked version reaches no pull
-request: only `cargo audit` on `main` shows it.
+A repository without binaries leaves out `build`, the image jobs and `download-binaries`; one without a chart
+leaves out `chart` and `download-chart`.
 
-A repository that also ships an image and a chart puts them between the tag and the release. A pull request
-checks the Dockerfile; the chart pushes after the image it names:
+### Third-party licenses
 
-```yaml
-  image-check:
-    if: github.event_name == 'pull_request'
-    uses: SvarogLab/.github/.github/workflows/image.yml@v1
-    permissions:
-      contents: read
-      packages: write
-    with:
-      push: false
-      binaries: example
+A Rust repository calling these workflows carries three files at its root:
 
-  image:
-    needs: tag
-    if: needs.tag.outputs.tag != ''
-    uses: SvarogLab/.github/.github/workflows/image.yml@v1
-    permissions:
-      contents: read
-      packages: write
-    with:
-      tag: ${{ needs.tag.outputs.tag }}
+- `deny.toml`, the [cargo-deny](https://embarkstudios.github.io/cargo-deny/) policy `rust.yml` checks every pull
+  request against: the licenses its dependencies may carry, given the repository's own, and the sources it takes
+  crates from. A repository without one fails the check.
+- `about.toml` and `about.hbs`, the [cargo-about](https://embarkstudios.github.io/cargo-about/) configuration and
+  template the notices are rendered from. A repository that ships no binaries can leave them out; one that has them
+  gets them rendered in every pull request too, so a license `about.toml` does not accept fails there.
 
-  chart:
-    needs: [tag, image]
-    uses: SvarogLab/.github/.github/workflows/chart.yml@v1
-    permissions:
-      contents: read
-      packages: write
-    with:
-      tag: ${{ needs.tag.outputs.tag }}
+Every binary ships with three notices, staged next to it at `<arch>/release/` in the `binaries-<arch>` artifact. The
+artifact is one tar of that tree, since the artifact store drops file modes: binaries arrive as 0755, notices as
+0644, and `image.yml` and `release.yml` unpack it.
 
-  release:
-    needs: [tag, chart]
-    uses: SvarogLab/.github/.github/workflows/release.yml@v1
-    permissions:
-      contents: write
-    with:
-      tag: ${{ needs.tag.outputs.tag }}
-      download-binaries: true
-      download-chart: true
-      prepare: cp binaries/amd64/release/example example-linux-amd64
-      assets: example-linux-amd64
-```
+- `THIRD-PARTY-NOTICES`, the crates it links, covering both arches' dependency graphs, so every copy is the same.
+- `COPYRIGHT-rust-std.html`, the standard library and what it is built from, as the toolchain ships it.
+- `COPYRIGHT-musl`, the C library the musl target links statically.
+
+`image.yml` lays them on top of the image at `/usr/share/licenses/<repo>/` from a build context of their own: the
+Dockerfile and its `.dockerignore` need nothing for them. `release.yml` with `download-binaries` attaches them to
+the GitHub Release, set aside before `prepare` runs, and fails when another asset has the same file name.
+
+`image.yml` with `push: false` needs `packages: write` too, which it declares for its release build: a pull
+request from a fork, whose token is read-only, cannot run it.
 
 ### CI app
 
 `release-pr.yml` pushes and opens its pull request as the organisation's GitHub App. The organisation needs:
 
 - a GitHub App (Settings → Developer settings → GitHub Apps), installable only on that account, without a
-  webhook, with Contents and Pull requests set to Read and write, installed on the calling repositories;
+  webhook, with Contents and Pull requests set to Read and write, installed on the repositories that release;
 - its client ID in the organisation variable `CI_APP_CLIENT_ID`;
-- its private key in the organisation secret `CI_APP_PRIVATE_KEY`, visible to the calling repositories only: the
-  key writes to every repository the app is installed on.
+- its private key in the organisation secret `CI_APP_PRIVATE_KEY`, visible to all repositories, since every one
+  that releases calls `release-pr.yml`. GitHub passes no secret to a pull request from a fork.
+
+### Checking a change before pushing it
+
+`tests/*.sh` test the workflows' steps by running them. `tests/image.sh` builds with `docker buildx` and skips the
+builds where there is none; with `TEST_REGISTRY` naming a registry such as `localhost:5000`, it also pushes by
+digest. `tests/chart.sh` needs `helm`. [zizmor](https://docs.zizmor.sh/) audits the workflows for unsafe
+defaults:
+
+```sh
+for t in tests/*.sh; do [ "$t" = tests/lib.sh ] || "$t"; done
+zizmor --offline --config .github/zizmor.yml .github/workflows
+```
+
+CI runs the tests, not zizmor.

@@ -8,7 +8,7 @@ on:
   workflow_call:
     inputs:
       tag:
-        description: Release tag, such as tag-release.yml's `tag` output; the chart's version without the `v`, and its appVersion as it is.
+        description: Release tag, release-commit.yml's `version` output; the chart's version without the `v`, and its appVersion as it is.
         type: string
         required: true
       path:
