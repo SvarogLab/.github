@@ -1,4 +1,4 @@
-# Tests for this repository itself; not meant to be called from other repositories.
+# Tests for the shared workflows themselves; not meant to be called from other repositories.
 name: Test
 
 on:
@@ -18,33 +18,28 @@ jobs:
         image: registry:3
         ports: ["5000:5000"]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # The builder image.yml runs on, for tests/image.sh; host networking lets it reach the job's
-      # registry on localhost.
-      - uses: docker/setup-buildx-action@v4
+      # The same builder image.yml runs on, for tests/image.sh; host networking lets it reach the
+      # job's registry on localhost.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: network=host
 
       # tests/chart.sh packages a chart the way chart.yml does.
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
 
       # tests/renovate.sh runs Renovate itself, which needs a newer Node than the runner's.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
-
-      # tests/deny.sh runs rust.yml's cargo deny step, at the version that step installs.
-      - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
-        with:
-          tool: cargo-deny@0.22.0
+          node-version: 26.15.1
 
       - name: Run tests/*.sh
         env:
           TEST_REGISTRY: localhost:5000
-          # Renovate's lookups on github.com are rate-limited without one.
+          # Renovate's tag lookups on github.com are rate-limited without one.
           GITHUB_COM_TOKEN: ${{ github.token }}
         run: |
           status=0

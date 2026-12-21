@@ -1,14 +1,16 @@
-# The multi-arch image of a release, from the binaries rust.yml built in the same run: each arch on its
-# own runner, merged into one manifest by digest, at ghcr.io/<owner>/<repo>:<tag>. The caller's
-# Dockerfile copies `target/${TARGETARCH}/release/<name>`. With push off, a pull request builds the same
-# Dockerfile from placeholders and keeps nothing, so a Dockerfile the release would fail on fails there.
+# The image of a release commit, from the run's rust-build.yml `binaries-<arch>` artifacts; a
+# Dockerfile copies `target/${TARGETARCH}/release/<name>`. The binaries' notices are laid on top of
+# what it builds, at /usr/share/licenses/<repo>/, from a context of their own, so neither the
+# caller's Dockerfile nor its .dockerignore decides whether they ship. It is pushed as
+# `sha-<commit>` for promote.yml to retag. With push off, a pull request builds the same image
+# from placeholders and keeps nothing, so a Dockerfile the release build would fail on fails there.
 name: Image
 
 on:
   workflow_call:
     inputs:
-      tag:
-        description: Tag the manifest is pushed under, such as tag-release.yml's `tag` output. Required with push on.
+      image:
+        description: Image repository; defaults to ghcr.io/<owner>/<repo>.
         type: string
         default: ""
       push:
@@ -25,7 +27,7 @@ permissions:
   packages: write
 
 env:
-  REGISTRY: ghcr.io
+  IMAGE: ${{ inputs.image || format('ghcr.io/{0}', github.repository) }}
 
 jobs:
   build:
@@ -39,105 +41,122 @@ jobs:
             runner: ubuntu-26.04
           - arch: arm64
             runner: ubuntu-26.04-arm
-    env:
-      ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v7
+      # An OCI reference is lowercase; an organisation's name need not be.
+      - name: Lowercase the image name
+        id: image
+        run: echo "IMAGE=${IMAGE,,}" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.push
         with:
           name: binaries-${{ matrix.arch }}
-          path: target/
+          path: ${{ runner.temp }}/artifact
 
-      # An artifact keeps no file modes.
-      - name: Make the binaries executable
-        id: executable
+      - name: Unpack the binaries and notices
+        id: unpack
         if: inputs.push
-        run: chmod 0755 "target/$ARCH/release/"*
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p target
+          tar -xf "$RUNNER_TEMP/artifact/binaries-$ARCH.tar" -C target
 
-      # The Dockerfile and its .dockerignore are what a check is after, not the binaries: empty files at
-      # the paths the release stages them at fail the same COPY a release would.
-      - name: Placeholders for the binaries
+      # The Dockerfile and its .dockerignore are what a check is after, not the binaries: empty
+      # files at the paths the release build stages them at fail the same COPY a release would.
+      - name: Placeholders for the binaries and notices
         id: placeholders
         if: ${{ !inputs.push }}
         env:
+          ARCH: ${{ matrix.arch }}
           BINARIES: ${{ inputs.binaries }}
         run: |
           read -ra names <<<"$BINARIES"
           [ ${#names[@]} -gt 0 ] || { echo "::error::a check without push needs the binaries input"; exit 1; }
           mkdir -p "target/$ARCH/release"
-          for name in "${names[@]}"; do
+          for name in "${names[@]}" THIRD-PARTY-NOTICES COPYRIGHT-rust-std.html COPYRIGHT-musl; do
             : > "target/$ARCH/release/$name"
           done
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: inputs.push
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # An OCI reference is lowercase; an organisation's name need not be.
+      # One bake: `app` is the caller's Dockerfile as it is, `image` is `app` plus the notices. The
+      # notices' context lies outside the checkout, which bake reads only when allowed to.
       - name: Build the image and push it by digest
         id: build
         env:
-          PUSH: ${{ inputs.push }}
-          TAG: ${{ inputs.tag }}
+          ARCH: ${{ matrix.arch }}
+          OUTPUT: ${{ inputs.push && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || 'type=cacheonly' }}
         run: |
-          output=type=cacheonly
-          if [ "$PUSH" = true ]; then
-            [ -n "$TAG" ] || { echo "::error::push needs the tag input"; exit 1; }
-            output="type=image,name=$REGISTRY/${GITHUB_REPOSITORY,,},push-by-digest=true,name-canonical=true,push=true"
-          fi
-          docker buildx build --platform "linux/$ARCH" --output "$output" \
-            --metadata-file "$RUNNER_TEMP/metadata.json" .
+          notices=$RUNNER_TEMP/notices
+          mkdir -p "$notices"
+          for notice in THIRD-PARTY-NOTICES COPYRIGHT-rust-std.html COPYRIGHT-musl; do
+            install -m 0644 "target/$ARCH/release/$notice" "$notices/"
+          done
+          jq -n --arg app "$PWD" --arg notices "$notices" --arg platform "linux/$ARCH" \
+            --arg repo "${GITHUB_REPOSITORY#*/}" --arg output "$OUTPUT" '{target: {
+              app: {context: $app, platforms: [$platform]},
+              image: {context: $notices, contexts: {app: "target:app"}, platforms: [$platform],
+                "dockerfile-inline": "FROM app\nCOPY . /usr/share/licenses/\($repo)/\n",
+                output: [$output]}}}' > "$RUNNER_TEMP/bake.json"
+          docker buildx bake --allow="fs.read=$notices" -f "$RUNNER_TEMP/bake.json" \
+            --metadata-file "$RUNNER_TEMP/metadata.json" image
 
-      - name: Export the digest
+      - name: Export digest
         id: digest
         if: inputs.push
         run: |
-          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/metadata.json")
+          digest=$(jq -er '.image["containerimage.digest"]' "$RUNNER_TEMP/metadata.json")
           mkdir -p "$RUNNER_TEMP/digests"
           touch "$RUNNER_TEMP/digests/${digest#sha256:}"
 
-      - uses: actions/upload-artifact@v7
+      # "Re-run failed jobs" reuses this run's artifacts instead of building again.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.push
         with:
           name: digests-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
   merge:
     needs: build
     if: inputs.push
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/download-artifact@v8
+      # An OCI reference is lowercase; an organisation's name need not be.
+      - name: Lowercase the image name
+        id: image
+        run: echo "IMAGE=${IMAGE,,}" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/digests
           pattern: digests-*
           merge-multiple: true
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Create and push the multi-arch manifest
-        id: manifest
+      - name: Create and push the commit's multi-arch manifest
         working-directory: ${{ runner.temp }}/digests
-        env:
-          TAG: ${{ inputs.tag }}
         run: |
-          image=$REGISTRY/${GITHUB_REPOSITORY,,}
           digests=(*)
-          docker buildx imagetools create -t "$image:$TAG" "${digests[@]/#/$image@sha256:}"
+          docker buildx imagetools create -t "$IMAGE:sha-$GITHUB_SHA" \
+            "${digests[@]/#/$IMAGE@sha256:}"

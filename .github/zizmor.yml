@@ -1,0 +1,7 @@
+# zizmor reads this when run before a push: zizmor --offline --config .github/zizmor.yml .github/workflows
+rules:
+  # This job pushes the tag with git, so its checkout keeps the credentials. It uploads no artifact
+  # and runs nothing from the checkout.
+  artipacked:
+    ignore:
+      - tag-release.yml

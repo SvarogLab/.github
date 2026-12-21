@@ -1,21 +1,25 @@
-# GitHub Release for a version tag. Its assets are binaries rust.yml built in the tag's own run
-# (download-binaries), the chart chart.yml packaged in it (download-chart) or files in the tag's
-# checkout; nothing is rebuilt here.
+# GitHub Release for a tag tag-release.yml has pushed. Its assets are what the caller's run built:
+# rust-build.yml's binaries (download-binaries), chart.yml's chart (download-chart) or files prepare
+# stages; nothing is rebuilt here.
 name: Release
 
 on:
   workflow_call:
     inputs:
+      tag:
+        description: The release tag. Exposed to prepare as $RELEASE_TAG.
+        type: string
+        required: true
       download-binaries:
-        description: Download the run's rust.yml `binaries-*` artifacts into `binaries/` before prepare, as `binaries/<arch>/release/` and `binaries/windows-<arch>/release/`.
+        description: Download the run's rust-build.yml `binaries-<arch>` artifacts into `binaries/<arch>/release/` before prepare, and attach their notices.
         type: boolean
         default: false
       download-chart:
-        description: Download the run's chart.yml `chart` artifact into `chart/` and attach the chart with the assets.
+        description: Download the run's chart.yml `chart` artifact into `chart/` and attach the chart.
         type: boolean
         default: false
       prepare:
-        description: Shell run on the tag's checkout before the release is created, such as renaming binaries into release assets.
+        description: Shell run on the tag's checkout before the release is created, such as pinning a manifest or staging binaries.
         type: string
         default: ""
       assets:
@@ -23,19 +27,19 @@ on:
         type: string
         default: ""
       latest:
-        description: Mark the GitHub Release as Latest. Turn off for releases cut from an older line.
+        description: Mark the GitHub Release as Latest; release-commit.yml's latest output.
         type: boolean
-        default: true
-      tag:
-        description: Release tag; defaults to the tag that triggered the run. Exposed to prepare as $RELEASE_TAG.
-        type: string
-        default: ""
+        default: false
+      prerelease:
+        description: Mark the GitHub Release as a pre-release; release-commit.yml's prerelease output.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  RELEASE_TAG: ${{ inputs.tag }}
 
 jobs:
   github-release:
@@ -43,26 +47,32 @@ jobs:
     permissions:
       contents: write
     steps:
-      # The tag's own tree, so a release cut for an older tag takes its notes and assets from that
-      # commit rather than from whatever started the run. Empty keeps the triggering commit.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
-        with:
-          tool: git-cliff@2.14.2
-
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.download-binaries
         with:
-          path: binaries/
+          path: ${{ runner.temp }}/artifacts
           pattern: binaries-*
           merge-multiple: true
 
-      - uses: actions/download-artifact@v8
+      # Every arch's notices are the same files; amd64's are set aside, out of prepare's reach.
+      - name: Unpack the binaries and notices
+        id: unpack
+        if: inputs.download-binaries
+        run: |
+          mkdir -p binaries "$RUNNER_TEMP/notices"
+          for tar in "$RUNNER_TEMP"/artifacts/binaries-*.tar; do
+            tar -xf "$tar" -C binaries
+          done
+          for notice in THIRD-PARTY-NOTICES COPYRIGHT-rust-std.html COPYRIGHT-musl; do
+            install -m 0644 "binaries/amd64/release/$notice" "$RUNNER_TEMP/notices/"
+          done
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.download-chart
         with:
           name: chart
@@ -74,23 +84,43 @@ jobs:
           PREPARE: ${{ inputs.prepare }}
         run: bash -euo pipefail -c "$PREPARE"
 
+      # The notes are the tag's CHANGELOG.md section, as release-pr.yml wrote it: GitHub's generated
+      # notes would list the release PR itself and its bot author as a new contributor. A rerun
+      # after a failed upload finds the release already there and uploads its assets again. GitHub
+      # keeps one asset per file name, so two that share one fail here rather than in the upload.
       - name: Create the GitHub Release
-        id: create
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ASSETS: ${{ inputs.assets }}
-          LATEST: ${{ inputs.latest }}
+          DOWNLOAD_BINARIES: ${{ inputs.download-binaries }}
           DOWNLOAD_CHART: ${{ inputs.download-chart }}
-        # The notes are the tag's CHANGELOG.md section: GitHub's generated notes would list the
-        # release PR itself and its bot author as a new contributor.
+          LATEST: ${{ inputs.latest }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           read -ra assets <<<"$ASSETS"
+          if [ "$DOWNLOAD_BINARIES" = true ]; then
+            for notice in THIRD-PARTY-NOTICES COPYRIGHT-rust-std.html COPYRIGHT-musl; do
+              assets+=("$RUNNER_TEMP/notices/$notice")
+            done
+          fi
           if [ "$DOWNLOAD_CHART" = true ]; then
             shopt -s failglob
             assets+=(chart/*.tgz)
           fi
-          git cliff --current --strip all > "$RUNNER_TEMP/notes.md"
+          clashes=$(printf '%s\n' "${assets[@]##*/}" | sort | uniq -d)
+          [ -z "$clashes" ] || { echo "::error::assets share a file name: $clashes"; exit 1; }
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "$RELEASE_TAG is already released"
+            [ ${#assets[@]} -eq 0 ] || gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            exit 0
+          fi
+          awk -v head="## [${RELEASE_TAG#v}]" '/^## \[/ { in_tag = index($0, head) == 1 } in_tag' \
+            CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          [ -s "$RUNNER_TEMP/notes.md" ] || { echo "::error::CHANGELOG.md has no section for the release tag"; exit 1; }
           gh release create "$RELEASE_TAG" "${assets[@]}" \
+            --verify-tag \
             --title "$RELEASE_TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            --latest="$LATEST"
+            --latest="$LATEST" \
+            --prerelease="$PRERELEASE"

@@ -1,84 +1,97 @@
 #!/usr/bin/env bash
-# image.yml's steps. A release build makes the run's binaries executable again, builds the caller's
-# Dockerfile for its arch and pushes it by digest; the merge tags the digests as one manifest. A pull
-# request's check builds the same Dockerfile from placeholders, pushing nothing, and fails where the
-# release would. The builds need docker buildx, the push a registry in TEST_REGISTRY.
+# image.yml's steps with a real docker buildx. A release build unpacks the binaries artifact,
+# bakes the caller's Dockerfile as it is with the notices laid on top at /usr/share/licenses/<repo>/
+# whatever its .dockerignore leaves out, and pushes by digest. A pull request's check bakes the same
+# from placeholders, pushing nothing, and fails where the release would.
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
-yml=$(pwd)/.github/workflows/image.yml
-executable=$(step "$yml" build executable) || { echo "FAIL: no step executable"; exit 1; }
-placeholders=$(step "$yml" build placeholders) || { echo "FAIL: no step placeholders"; exit 1; }
-build=$(step "$yml" build build) || { echo "FAIL: no step build"; exit 1; }
-digest=$(step "$yml" build digest) || { echo "FAIL: no step digest"; exit 1; }
-manifest=$(step "$yml" merge manifest) || { echo "FAIL: no step manifest"; exit 1; }
+yml=.github/workflows/image.yml
+unpack=$(step $yml build unpack) || { echo "FAIL: no step unpack"; exit 1; }
+placeholders=$(step $yml build placeholders) || { echo "FAIL: no step placeholders"; exit 1; }
+script=$(step $yml build build) || { echo "FAIL: no step build"; exit 1; }
+digest=$(step $yml build digest) || { echo "FAIL: no step digest"; exit 1; }
 
-case $(uname -m) in
-  x86_64) arch=amd64 ;;
-  aarch64) arch=arm64 ;;
-  *) echo "FAIL: no image arch for $(uname -m)"; exit 1 ;;
-esac
+# An OCI reference is lowercase; an organisation's name need not be. Both jobs name the image.
+for job in build merge; do
+  lower=$(step $yml $job image) || { echo "FAIL: no step image in $job"; exit 1; }
+  genv=$(mktemp)
+  env IMAGE=ghcr.io/Owner/Repo GITHUB_ENV="$genv" bash -euo pipefail -c "$lower" >/dev/null 2>&1
+  check "$job lowercases the image name" "IMAGE=ghcr.io/owner/repo" "$(cat "$genv")"
+done
+notices="THIRD-PARTY-NOTICES COPYRIGHT-rust-std.html COPYRIGHT-musl"
+
+# Placeholders: a file at every path the release build stages.
+pw=$(mktemp -d)
+(cd "$pw" && env ARCH=amd64 BINARIES="a b" bash -euo pipefail -c "$placeholders" >/dev/null 2>&1)
+check "placeholders for the binaries and the notices" \
+  "target/amd64/release/COPYRIGHT-musl target/amd64/release/COPYRIGHT-rust-std.html target/amd64/release/THIRD-PARTY-NOTICES target/amd64/release/a target/amd64/release/b" \
+  "$(cd "$pw" && find target -type f | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+rm -rf "$pw/target"
+check "no binaries named fails" "1" \
+  "$(cd "$pw" && env ARCH=amd64 BINARIES="" bash -euo pipefail -c "$placeholders" >/dev/null 2>&1; echo $?)"
+
+case $(uname -m) in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
 work=$(mktemp -d)
 
-# An artifact keeps no file modes: the downloaded binaries arrive as 0644.
-mkdir -p "$work/modes/target/$arch/release"
-: > "$work/modes/target/$arch/release/app"; chmod 0644 "$work/modes/target/$arch/release/app"
-(cd "$work/modes" && env ARCH="$arch" bash -euo pipefail -c "$executable" >/dev/null 2>&1)
-check "the downloaded binaries are executable" "755" "$(stat -c %a "$work/modes/target/$arch/release/app")"
-
-(cd "$work/modes" && rm -rf target && env ARCH=amd64 BINARIES="a b" bash -euo pipefail -c "$placeholders" >/dev/null 2>&1)
-check "a placeholder at every binary's path" "target/amd64/release/a target/amd64/release/b" \
-  "$(cd "$work/modes" && find target -type f | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
-check "a check without binaries named fails" "1" \
-  "$(cd "$work/modes" && env ARCH=amd64 BINARIES="" bash -euo pipefail -c "$placeholders" >/dev/null 2>&1; echo $?)"
-
-mkdir "$work/bin"
-printf '#!/usr/bin/env bash\ntouch "$DOCKER_RAN"\n' > "$work/bin/docker"; chmod +x "$work/bin/docker"
-(cd "$work/modes" && env ARCH="$arch" PUSH=true TAG="" REGISTRY=ghcr.io GITHUB_REPOSITORY=O/Demo RUNNER_TEMP="$work" \
-  PATH="$work/bin:$PATH" DOCKER_RAN="$work/docker-ran" bash -euo pipefail -c "$build" >/dev/null 2>&1)
-check "a push without a tag fails before building" "1 not built" \
-  "$? $([ -e "$work/docker-ran" ] && echo built || echo "not built")"
-
-docker buildx version >/dev/null 2>&1 || { echo "skip the builds: no docker buildx here"; exit $fail; }
+# The artifact rust-build.yml uploads: a tar keeping the modes the build staged.
+mkdir -p "$work/staged/$arch/release" "$work/artifact"
+echo app > "$work/staged/$arch/release/app"; chmod 0755 "$work/staged/$arch/release/app"
+for n in $notices; do echo "$n" > "$work/staged/$arch/release/$n"; chmod 0644 "$work/staged/$arch/release/$n"; done
+tar -C "$work/staged" -cf "$work/artifact/binaries-$arch.tar" "$arch"
 
 # fixture <dir> <.dockerignore>: a caller whose Dockerfile copies `app`.
 fixture() {
   mkdir -p "$1"
   printf 'FROM scratch\nARG TARGETARCH\nCOPY target/${TARGETARCH}/release/app /app\n' > "$1/Dockerfile"
   printf '%b' "$2" > "$1/.dockerignore"
-  (cd "$1" && env ARCH="$arch" BINARIES=app bash -euo pipefail -c "$placeholders" >/dev/null 2>&1)
 }
+fixture "$work/repo" '*\n!target/*/release/app\n'
+(cd "$work/repo" && env ARCH="$arch" RUNNER_TEMP="$work" bash -euo pipefail -c "$unpack" >/dev/null 2>&1)
+check "unpacking keeps the staged modes" "644 COPYRIGHT-musl 644 COPYRIGHT-rust-std.html 644 THIRD-PARTY-NOTICES 755 app" \
+  "$(cd "$work/repo/target/$arch/release" 2>/dev/null && stat -c '%a %n' * | LC_ALL=C sort -k2 | tr '\n' ' ' | sed 's/ $//')"
 
-# build <repo dir> <push> [registry]: exit status of the build step, with its log on failure.
-build() {
-  (cd "$1" && env ARCH="$arch" PUSH="$2" TAG=v1.2.3 REGISTRY="${3:-ghcr.io}" GITHUB_REPOSITORY=O/Demo \
-    RUNNER_TEMP="$work" bash -euo pipefail -c "$build" >"$work/log" 2>&1)
+docker buildx version >/dev/null 2>&1 || { echo "skip the builds: no docker buildx here"; exit $fail; }
+
+# bake <repo dir> <output>: exit status of the build step, with bake's log on failure.
+bake() {
+  (cd "$1" && env ARCH="$arch" GITHUB_REPOSITORY=o/demo OUTPUT="$2" RUNNER_TEMP="$work" \
+    BUILDX_BAKE_ENTITLEMENTS_FS=1 bash -euo pipefail -c "$script" >"$work/log" 2>&1)
   local status=$?
   [ $status -eq 0 ] || tail -15 "$work/log" >&2
   echo $status
 }
 
-fixture "$work/check" '*\n!target/*/release/app\n'
-check "a check builds from placeholders" "0" "$(build "$work/check" false)"
-fixture "$work/broken" '*\n'
-check "a check fails on a .dockerignore the release would fail on" "1" "$(build "$work/broken" false 2>/dev/null)"
+check "builds" "0" "$(bake "$work/repo" "type=local,dest=$work/repo/out")"
+check "the image is the caller's files and the notices, nothing else" \
+  "$(printf '%s\n' '755 app' '755 usr' '755 usr/share' '755 usr/share/licenses' '755 usr/share/licenses/demo' \
+    '644 usr/share/licenses/demo/COPYRIGHT-musl' '644 usr/share/licenses/demo/COPYRIGHT-rust-std.html' \
+    '644 usr/share/licenses/demo/THIRD-PARTY-NOTICES')" \
+  "$(cd "$work/repo/out" 2>/dev/null && find . -mindepth 1 -printf '%m %P\n' | LC_ALL=C sort -k2)"
+check "notices carry the staged content" "$notices" \
+  "$(for n in $notices; do cat "$work/repo/out/usr/share/licenses/demo/$n" 2>/dev/null; done | tr '\n' ' ' | sed 's/ $//')"
+rm -rf "$work/repo/out"
 
-# The release path against a registry the test runs: each arch pushes by digest under the lowercased
-# repository and exports the digest the way the merge reads it, and the merge tags one manifest for
-# both. A Dockerfile from scratch builds for either arch without emulation.
+# The release path, against a registry the test runs: push by digest, read the digest the way the
+# export step does, and find the image under it.
 if [ -n "${TEST_REGISTRY:-}" ]; then
-  for a in amd64 arm64; do
-    (cd "$work/check" && env ARCH="$a" BINARIES=app bash -euo pipefail -c "$placeholders" >/dev/null 2>&1)
-    arch=$a
-    check "pushes $a by digest" "0" "$(build "$work/check" true "$TEST_REGISTRY")"
-    (env RUNNER_TEMP="$work" bash -euo pipefail -c "$digest" >/dev/null 2>&1)
-    check "exports the $a digest" "0" "$?"
-  done
-  (cd "$work/digests" && env REGISTRY="$TEST_REGISTRY" GITHUB_REPOSITORY=O/Demo TAG=v1.2.3 \
-    bash -euo pipefail -c "$manifest" >"$work/log" 2>&1) || tail -15 "$work/log" >&2
-  check "the tag names a manifest for both arches" "linux/amd64 linux/arm64" \
-    "$(docker buildx imagetools inspect "$TEST_REGISTRY/o/demo:v1.2.3" --raw 2>/dev/null |
-      jq -r '.manifests[].platform | select(.os != "unknown") | "\(.os)/\(.architecture)"' | LC_ALL=C sort | paste -sd' ')"
+  check "pushes by digest" "0" \
+    "$(bake "$work/repo" "type=image,name=$TEST_REGISTRY/demo,push-by-digest=true,name-canonical=true,push=true")"
+  (env RUNNER_TEMP="$work" bash -euo pipefail -c "$digest" >/dev/null 2>&1)
+  check "exports the digest" "0" "$?"
+  pushed=$(ls "$work/digests" 2>/dev/null)
+  docker buildx imagetools inspect "$TEST_REGISTRY/demo@sha256:$pushed" >/dev/null 2>&1
+  check "the digest names the pushed image" "0" "$?"
 else
   echo "skip the push: no TEST_REGISTRY"
 fi
+
+# The pull request's check: placeholders, then the same bake with nothing exported.
+fixture "$work/check" '*\n!target/*/release/app\n'
+(cd "$work/check" && env ARCH="$arch" BINARIES=app bash -euo pipefail -c "$placeholders" >/dev/null 2>&1)
+check "a check builds from placeholders" "0" "$(bake "$work/check" type=cacheonly)"
+fixture "$work/check" '*\n'
+check "a check fails on a .dockerignore the release would fail on" "1" "$(bake "$work/check" type=cacheonly 2>/dev/null)"
+
+rm "$work/repo/target/$arch/release/COPYRIGHT-musl"
+check "a missing notice fails" "1" "$(bake "$work/repo" "type=local,dest=$work/repo/out" 2>/dev/null)"
 exit $fail

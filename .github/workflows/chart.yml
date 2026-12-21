@@ -1,14 +1,14 @@
 # The caller's Helm chart at a release's version, pushed to oci://ghcr.io/<owner>/<repo> and kept as the
 # run's `chart` artifact for release.yml. `helm push` names the artifact after the chart, so under the
-# repository path it lands beside the image instead of on it. The caller runs it after image.yml, so a
-# published chart never names an image that does not exist yet.
+# repository path it lands beside the image instead of on it. The caller runs it after promote.yml,
+# so a published chart never names an image tag that does not exist yet.
 name: Chart
 
 on:
   workflow_call:
     inputs:
       tag:
-        description: Release tag, such as tag-release.yml's `tag` output; the chart's version without the `v`, and its appVersion as it is.
+        description: Release tag, release-commit.yml's `version` output; the chart's version without the `v`, and its appVersion as it is.
         type: string
         required: true
       path:
@@ -27,11 +27,11 @@ jobs:
   chart:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
 
       # The tag is the one version source for the chart and the image tag it deploys by default.
       - name: Package the chart
@@ -51,7 +51,7 @@ jobs:
           echo "$TOKEN" | helm registry login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
           helm push "$RUNNER_TEMP"/chart/*.tgz "oci://$REGISTRY/${GITHUB_REPOSITORY,,}"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chart
           path: ${{ runner.temp }}/chart/*.tgz
