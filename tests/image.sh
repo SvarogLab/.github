@@ -10,6 +10,14 @@ unpack=$(step $yml build unpack) || { echo "FAIL: no step unpack"; exit 1; }
 placeholders=$(step $yml build placeholders) || { echo "FAIL: no step placeholders"; exit 1; }
 script=$(step $yml build build) || { echo "FAIL: no step build"; exit 1; }
 digest=$(step $yml build digest) || { echo "FAIL: no step digest"; exit 1; }
+
+# An OCI reference is lowercase; an organisation's name need not be. Both jobs name the image.
+for job in build merge; do
+  lower=$(step $yml $job image) || { echo "FAIL: no step image in $job"; exit 1; }
+  genv=$(mktemp)
+  env IMAGE=ghcr.io/Owner/Repo GITHUB_ENV="$genv" bash -euo pipefail -c "$lower" >/dev/null 2>&1
+  check "$job lowercases the image name" "IMAGE=ghcr.io/owner/repo" "$(cat "$genv")"
+done
 notices="THIRD-PARTY-NOTICES COPYRIGHT-rust-std.html COPYRIGHT-musl"
 
 # Placeholders: a file at every path the release build stages.

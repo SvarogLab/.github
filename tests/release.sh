@@ -50,7 +50,7 @@ MD
 run() {
   log=$(mktemp)
   (cd "$work" && env PATH="$bin:$PATH" GH_LOG="$log" RUNNER_TEMP="$work" RELEASE_TAG="$1" LATEST="$2" \
-    PRERELEASE="$3" ASSETS="$4" DOWNLOAD_BINARIES="${DOWNLOAD:-false}" ${5:+EXISTS=1} bash -euo pipefail -c "$script" >/dev/null 2>&1)
+    PRERELEASE="$3" ASSETS="$4" DOWNLOAD_BINARIES="${DOWNLOAD:-false}" DOWNLOAD_CHART="${CHART:-false}" ${5:+EXISTS=1} bash -euo pipefail -c "$script" >/dev/null 2>&1)
   grep -v '^release view' "$log" | sed "s|$work|\$RUNNER_TEMP|g"
 }
 check "stable, latest" \
@@ -90,6 +90,11 @@ check "downloaded binaries bring their notices" \
   "$(DOWNLOAD=true run v0.2.5 true false a)"
 check "an asset named like a notice fails instead of clashing" "" \
   "$(DOWNLOAD=true run v0.2.5 true false dist/THIRD-PARTY-NOTICES)"
+check "a downloaded chart is attached" \
+  "release create v0.2.5 a chart/demo-0.2.5.tgz --verify-tag --title v0.2.5 --notes-file \$RUNNER_TEMP/notes.md --latest=true --prerelease=false" \
+  "$(mkdir -p "$work/chart" && touch "$work/chart/demo-0.2.5.tgz" && CHART=true run v0.2.5 true false a)"
+rm -r "$work/chart"
+check "no chart downloaded fails" "" "$(CHART=true run v0.2.5 true false a)"
 check "rerun uploads the assets again" "release upload v0.2.5 a b --clobber" "$(run v0.2.5 true false 'a b' 1)"
 check "rerun without assets"           ""                                   "$(run v0.2.5 true false '' 1)"
 exit $fail

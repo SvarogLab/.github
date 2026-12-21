@@ -4,6 +4,7 @@
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 script=$(step .github/workflows/promote.yml promote retag) || { echo "FAIL: no step retag"; exit 1; }
+image=$(step .github/workflows/promote.yml promote image) || { echo "FAIL: no step image"; exit 1; }
 
 work=$(mktemp -d); bin=$work/bin; mkdir "$bin"
 # docker: `imagetools inspect` answers with a fixed digest, or fails for an unknown image;
@@ -31,4 +32,8 @@ check "build metadata becomes -" "0 -t ghcr.io/o/r:v1.14.5-sm.2 ghcr.io/o/r@sha2
 check "latest adds the tag" "0 -t ghcr.io/o/r:v0.2.5 -t ghcr.io/o/r:latest ghcr.io/o/r@sha256:abc" \
   "$(run v0.2.5 true | tr '\n' ' ' | sed 's/ $//')"
 check "no image for the commit fails" "1" "$(run v0.2.5 false deadbeef | head -1)"
+# An OCI reference is lowercase; an organisation's name need not be.
+genv=$(mktemp)
+env IMAGE=ghcr.io/Owner/Repo GITHUB_ENV="$genv" bash -euo pipefail -c "$image" >/dev/null 2>&1
+check "the image name is lowercased" "IMAGE=ghcr.io/owner/repo" "$(cat "$genv")"
 exit $fail
