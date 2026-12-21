@@ -101,9 +101,8 @@ jobs:
         run: |
           notices=$RUNNER_TEMP/notices
           mkdir -p "$notices"
-          for notice in THIRD-PARTY-NOTICES COPYRIGHT-rust-std.html COPYRIGHT-musl; do
-            install -m 0644 "target/$ARCH/release/$notice" "$notices/"
-          done
+          shopt -s failglob
+          install -m 0644 "target/$ARCH/release/THIRD-PARTY-NOTICES" "target/$ARCH"/release/COPYRIGHT-* "$notices/"
           jq -n --arg app "$PWD" --arg notices "$notices" --arg platform "linux/$ARCH" \
             --arg repo "${GITHUB_REPOSITORY#*/}" --arg output "$OUTPUT" '{target: {
               app: {context: $app, platforms: [$platform]},

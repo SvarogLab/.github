@@ -65,12 +65,16 @@ here ships as a new tag, and each repository moves to it in a pull request of it
 - [`rust.yml`](.github/workflows/rust.yml) - the checks of every pull request and push: `cargo fmt`,
   `cargo audit`, `cargo deny check licenses bans sources` against the caller's `deny.toml`, the notices rendered
   where the caller has `about.toml`, and clippy and the tests on each arch's own runner for the musl target. All
-  run with `--locked`: the caller commits `Cargo.lock`, and one out of step with `Cargo.toml` fails the run.
+  run with `--locked`: the caller commits `Cargo.lock`, and one out of step with `Cargo.toml` fails the run. A crate
+  linking a system library that musl has no build of, such as pcsc-lite, sets `linux-libc: gnu`; `apt-packages`
+  names the Debian packages a build or its tests need, such as `libpcsclite-dev`.
 - [`release-commit.yml`](.github/workflows/release-commit.yml) - tells a merged release pull request from any
   other push. Its `version` output is set only for a `chore: release vX.Y.Z` commit, so nothing else that lands is
   built; `prerelease` and `latest` say how to mark the release.
 - [`rust-build.yml`](.github/workflows/rust-build.yml) - the release binaries `binaries` names, built for amd64
-  and arm64 on the musl target and uploaded as `binaries-<arch>` with their notices.
+  and arm64 on the same target as `rust.yml`, with the same `linux-libc` and `apt-packages`, and uploaded as
+  `binaries-<arch>` with their notices. A `gnu` binary links the system's glibc and runs where it is no older
+  than the runner's.
 - [`image.yml`](.github/workflows/image.yml) - builds the caller's Dockerfile for amd64 and arm64 from those
   binaries, lays their notices on top at `/usr/share/licenses/<repo>/`, and pushes it as `sha-<commit>` to
   `ghcr.io/<owner>/<repo>`, lowercased. The Dockerfile copies `target/${TARGETARCH}/release/<name>` and compiles
@@ -224,13 +228,14 @@ A Rust repository calling these workflows carries three files at its root:
   template the notices are rendered from. A repository that ships no binaries can leave them out; one that has them
   gets them rendered in every pull request too, so a license `about.toml` does not accept fails there.
 
-Every binary ships with three notices, staged next to it at `<arch>/release/` in the `binaries-<arch>` artifact. The
+Every binary ships with its notices, staged next to it at `<arch>/release/` in the `binaries-<arch>` artifact. The
 artifact is one tar of that tree, since the artifact store drops file modes: binaries arrive as 0755, notices as
 0644, and `image.yml` and `release.yml` unpack it.
 
 - `THIRD-PARTY-NOTICES`, the crates it links, covering both arches' dependency graphs, so every copy is the same.
 - `COPYRIGHT-rust-std.html`, the standard library and what it is built from, as the toolchain ships it.
-- `COPYRIGHT-musl`, the C library the musl target links statically.
+- `COPYRIGHT-musl`, the C library the musl target links statically. A `gnu` binary has none: it links the system's
+  glibc dynamically.
 
 `image.yml` lays them on top of the image at `/usr/share/licenses/<repo>/` from a build context of their own: the
 Dockerfile and its `.dockerignore` need nothing for them. `release.yml` with `download-binaries` attaches them to
