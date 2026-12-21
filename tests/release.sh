@@ -101,4 +101,19 @@ rm -r "$work/chart"
 check "no chart downloaded fails" "" "$(CHART=true run v0.2.5 true false a)"
 check "rerun uploads the assets again" "release upload v0.2.5 a b --clobber" "$(run v0.2.5 true false 'a b' 1)"
 check "rerun without assets"           ""                                   "$(run v0.2.5 true false '' 1)"
+
+# Windows binaries link their own crate graph: its notices are set aside next to Linux's under a
+# name of their own. The standard library's are the same file and come once.
+w=$(mktemp -d)
+for a in amd64 windows-amd64; do
+  mkdir -p "$w/staged/$a/release" "$w/artifacts"; echo "$a" > "$w/staged/$a/release/tool"
+  for n in THIRD-PARTY-NOTICES COPYRIGHT-rust-std.html; do echo "$a $n" > "$w/staged/$a/release/$n"; done
+  tar -C "$w/staged" -cf "$w/artifacts/binaries-$a.tar" "$a"
+done
+(cd "$w" && env RUNNER_TEMP="$w" bash -euo pipefail -c "$unpack" >/dev/null 2>&1)
+check "Windows notices set aside under their own name" \
+  "COPYRIGHT-rust-std.html THIRD-PARTY-NOTICES THIRD-PARTY-NOTICES-windows" \
+  "$(ls "$w/notices" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+check "they are the Windows build's" "windows-amd64 THIRD-PARTY-NOTICES" "$(cat "$w/notices/THIRD-PARTY-NOTICES-windows" 2>/dev/null)"
+check "the Windows binaries unpack at their path" "windows-amd64" "$(cat "$w/binaries/windows-amd64/release/tool" 2>/dev/null)"
 exit $fail

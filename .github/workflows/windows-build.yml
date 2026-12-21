@@ -1,0 +1,102 @@
+# The Windows release binaries, built in the run that releases them, for the MSVC target on each
+# arch's own runner. They are uploaded as `binaries-windows-<arch>`, a tar of
+# `windows-<arch>/release/<name>.exe`, with THIRD-PARTY-NOTICES for the crates of the Windows graph
+# and COPYRIGHT-rust-std.html for the standard library. The C runtime is the system's, linked
+# dynamically.
+name: Windows build
+
+on:
+  workflow_call:
+    inputs:
+      binaries:
+        description: Space-separated binary names, without `.exe`, to upload from each arch's release build.
+        type: string
+        required: true
+      build-args:
+        description: Extra `cargo build --release` arguments, such as `-p name` to build part of a workspace.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  # renovate: datasource=crate depName=cargo-about
+  CARGO_ABOUT_VERSION: 0.9.3
+
+jobs:
+  build:
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            rust_target: x86_64-pc-windows-msvc
+            runner: windows-2025
+          - arch: arm64
+            rust_target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.rust_target }}
+
+      - name: build
+        env:
+          BUILD_ARGS: ${{ inputs.build-args }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          read -ra args <<<"$BUILD_ARGS"
+          cargo build --release --locked --target "$RUST_TARGET" "${args[@]}"
+
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: cargo-about@${{ env.CARGO_ABOUT_VERSION }}
+
+      # The crates' notices cover both arches, so every copy is the same file.
+      - name: Third-party notices
+        id: notices
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          out=target/$RUST_TARGET/release
+          cargo about generate --locked --workspace --fail \
+            --target=x86_64-pc-windows-msvc --target=aarch64-pc-windows-msvc -o "$out/THIRD-PARTY-NOTICES" about.hbs
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$out/COPYRIGHT-rust-std.html"
+
+      - name: Stage binaries and notices at their path
+        id: stage
+        env:
+          ARCH: ${{ matrix.arch }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+          BINARIES: ${{ inputs.binaries }}
+        run: |
+          read -ra names <<<"$BINARIES"
+          dir=staged/windows-$ARCH/release
+          mkdir -p "$dir"
+          for name in "${names[@]}"; do
+            cp "target/$RUST_TARGET/release/$name.exe" "$dir/"
+          done
+          cp "target/$RUST_TARGET/release/THIRD-PARTY-NOTICES" "target/$RUST_TARGET/release/COPYRIGHT-rust-std.html" "$dir/"
+          tar -C staged -cf "staged/binaries-windows-$ARCH.tar" "windows-$ARCH"
+          rm -r "staged/windows-$ARCH"
+
+      # "Re-run failed jobs" reuses this run's artifacts instead of building again.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries-windows-${{ matrix.arch }}
+          path: staged/binaries-windows-${{ matrix.arch }}.tar
+          if-no-files-found: error
+          retention-days: 14

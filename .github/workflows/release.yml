@@ -11,7 +11,7 @@ on:
         type: string
         required: true
       download-binaries:
-        description: Download the run's rust-build.yml `binaries-<arch>` artifacts into `binaries/<arch>/release/` before prepare, and attach their notices.
+        description: Download the run's rust-build.yml `binaries-<arch>` and windows-build.yml `binaries-windows-<arch>` artifacts into `binaries/` before prepare, and attach their notices.
         type: boolean
         default: false
       download-chart:
@@ -59,7 +59,8 @@ jobs:
           pattern: binaries-*
           merge-multiple: true
 
-      # Every arch's notices are the same files; amd64's are set aside, out of prepare's reach.
+      # Every arch's notices are the same files; amd64's are set aside, out of prepare's reach. A
+      # Windows build links its own crate graph, so its crates' notices come under a name of their own.
       - name: Unpack the binaries and notices
         id: unpack
         if: inputs.download-binaries
@@ -70,6 +71,9 @@ jobs:
           done
           shopt -s failglob
           install -m 0644 binaries/amd64/release/THIRD-PARTY-NOTICES binaries/amd64/release/COPYRIGHT-* "$RUNNER_TEMP/notices/"
+          if [ -d binaries/windows-amd64/release ]; then
+            install -m 0644 binaries/windows-amd64/release/THIRD-PARTY-NOTICES "$RUNNER_TEMP/notices/THIRD-PARTY-NOTICES-windows"
+          fi
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.download-chart
