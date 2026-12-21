@@ -42,6 +42,11 @@ jobs:
           - arch: arm64
             runner: ubuntu-26.04-arm
     steps:
+      # An OCI reference is lowercase; an organisation's name need not be.
+      - name: Lowercase the image name
+        id: image
+        run: echo "IMAGE=${IMAGE,,}" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -130,6 +135,11 @@ jobs:
     if: inputs.push
     runs-on: ubuntu-26.04
     steps:
+      # An OCI reference is lowercase; an organisation's name need not be.
+      - name: Lowercase the image name
+        id: image
+        run: echo "IMAGE=${IMAGE,,}" >> "$GITHUB_ENV"
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/digests

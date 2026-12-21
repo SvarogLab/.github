@@ -1,5 +1,6 @@
 # GitHub Release for a tag tag-release.yml has pushed. Its assets are what the caller's run built:
-# rust-build.yml's binaries (download-binaries) or files prepare stages; nothing is rebuilt here.
+# rust-build.yml's binaries (download-binaries), chart.yml's chart (download-chart) or files prepare
+# stages; nothing is rebuilt here.
 name: Release
 
 on:
@@ -11,6 +12,10 @@ on:
         required: true
       download-binaries:
         description: Download the run's rust-build.yml `binaries-<arch>` artifacts into `binaries/<arch>/release/` before prepare, and attach their notices.
+        type: boolean
+        default: false
+      download-chart:
+        description: Download the run's chart.yml `chart` artifact into `chart/` and attach the chart.
         type: boolean
         default: false
       prepare:
@@ -67,6 +72,12 @@ jobs:
             install -m 0644 "binaries/amd64/release/$notice" "$RUNNER_TEMP/notices/"
           done
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.download-chart
+        with:
+          name: chart
+          path: chart/
+
       - name: Prepare the release assets
         if: inputs.prepare != ''
         env:
@@ -83,6 +94,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ASSETS: ${{ inputs.assets }}
           DOWNLOAD_BINARIES: ${{ inputs.download-binaries }}
+          DOWNLOAD_CHART: ${{ inputs.download-chart }}
           LATEST: ${{ inputs.latest }}
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
@@ -91,6 +103,10 @@ jobs:
             for notice in THIRD-PARTY-NOTICES COPYRIGHT-rust-std.html COPYRIGHT-musl; do
               assets+=("$RUNNER_TEMP/notices/$notice")
             done
+          fi
+          if [ "$DOWNLOAD_CHART" = true ]; then
+            shopt -s failglob
+            assets+=(chart/*.tgz)
           fi
           clashes=$(printf '%s\n' "${assets[@]##*/}" | sort | uniq -d)
           [ -z "$clashes" ] || { echo "::error::assets share a file name: $clashes"; exit 1; }
