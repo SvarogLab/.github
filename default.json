@@ -8,7 +8,17 @@
   "semanticCommits": "enabled",
   "rebaseWhen": "behind-base-branch",
   "rangeStrategy": "bump",
+  "baseBranchPatterns": ["$default", "/^release-\\d+\\.\\d+$/"],
   "packageRules": [
+    {
+      "description": "Every update is build(deps); config:recommended would make runtime ones fix(deps).",
+      "matchPackageNames": ["*"],
+      "semanticCommitType": "build"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "semanticCommitType": "ci"
+    },
     {
       "description": "The shared workflows are called by an immutable tag that moves by hand: a new one can need new inputs or secrets from the caller.",
       "matchManagers": ["github-actions"],
@@ -43,6 +53,17 @@
       ],
       "groupName": "kube",
       "separateMajorMinor": false
+    },
+    {
+      "description": "Renovate takes only the newest version of each bucket, and minor and patch share one by default: a newer minor would take the patch's place and then be disabled below, leaving no update at all.",
+      "matchBaseBranches": ["/^release-\\d+\\.\\d+$/"],
+      "separateMinorPatch": true
+    },
+    {
+      "description": "A release branch takes fixes only. A major or minor update there would be a feature, and for a dependency tagged by release line, another line.",
+      "matchBaseBranches": ["/^release-\\d+\\.\\d+$/"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
     }
   ]
 }
