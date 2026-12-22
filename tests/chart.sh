@@ -22,4 +22,27 @@ rm -rf "$work/chart"
 check "an empty tag fails before packaging" "1 nothing packaged" \
   "$? $([ -e "$work/chart" ] && echo packaged || echo "nothing packaged")"
 
+push=$(step "$(pwd)/.github/workflows/chart.yml" chart push) || { echo "FAIL: no step push"; exit 1; }
+# A helm whose first $FAILS pushes fail, and a sleep that only records how long it was asked for.
+mkdir -p "$work/bin"
+cat > "$work/bin/helm" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = registry ] && { cat >/dev/null; exit 0; }
+n=$(( $(cat "$WORK/pushes" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$WORK/pushes"
+[ "$n" -gt "$FAILS" ]
+EOF
+printf '#!/bin/sh
+echo "$1" >> "$WORK/sleeps"
+' > "$work/bin/sleep"
+chmod +x "$work/bin/helm" "$work/bin/sleep"
+mkdir -p "$work/chart" && touch "$work/chart/demo-1.2.3.tgz"
+push_with() {
+  rm -f "$work/pushes" "$work/sleeps"
+  env PATH="$work/bin:$PATH" WORK="$work" FAILS="$1" TOKEN=t REGISTRY=ghcr.io GITHUB_ACTOR=a \
+    GITHUB_REPOSITORY=Owner/Repo RUNNER_TEMP="$work" bash -eo pipefail -c "$push" >/dev/null 2>&1
+  echo "$? $(cat "$work/pushes") $(paste -sd, "$work/sleeps" 2>/dev/null)"
+}
+check "a push the registry misses is retried until it goes through" "0 3 15,30" "$(push_with 2)"
+check "a push that keeps failing fails after four attempts" "1 4 15,30,45" "$(push_with 9)"
+
 exit $fail
