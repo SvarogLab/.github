@@ -43,13 +43,21 @@ jobs:
           [ -n "$TAG" ] || { echo "::error::the tag input is empty: run chart.yml only for a release"; exit 1; }
           helm package "$CHART" --version "${TAG#v}" --app-version "$TAG" -d "$RUNNER_TEMP/chart"
 
-      # An OCI reference is lowercase; an organisation's name need not be.
+      # An OCI reference is lowercase; an organisation's name need not be. GHCR can answer 404 when helm
+      # reads back the manifest it has just accepted, to tag it; pushing again only has to tag it.
       - name: Push the chart
+        id: push
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$TOKEN" | helm registry login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
-          helm push "$RUNNER_TEMP"/chart/*.tgz "oci://$REGISTRY/${GITHUB_REPOSITORY,,}"
+          for attempt in 1 2 3 4; do
+            helm push "$RUNNER_TEMP"/chart/*.tgz "oci://$REGISTRY/${GITHUB_REPOSITORY,,}" && exit 0
+            [ "$attempt" = 4 ] && break
+            echo "::warning::helm push failed, attempt $attempt of 4"
+            sleep $((attempt * 15))
+          done
+          exit 1
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
