@@ -20,9 +20,9 @@ A repository opts in with a `renovate.json` at its root:
 
 What the preset sets on top of `config:recommended`:
 
-- **Conventional commit subjects.** `semanticCommits` is forced on rather than guessed from history, so every
-  update is `fix(deps): ...` for a runtime dependency and `chore(deps): ...` for the rest, and `git-cliff` files
-  it correctly in the changelog.
+- **Conventional subjects that are not release subjects.** Every update is `build(deps): ...`, and a GitHub Actions
+  one `ci(deps): ...`. Pull requests are squash-merged with their title as the subject, so that is what
+  `git-cliff` files in the changelog, and nothing Renovate opens takes the `chore: release vX` shape.
 - **The shared workflows stay put.** A caller's `uses: SvarogLab/.github/...@vX` is left alone: a new tag can
   need new inputs or secrets from the caller, so it moves by hand.
 - **No dependency dashboard issue.** Open pull requests are the list of what is pending.
@@ -32,11 +32,17 @@ What the preset sets on top of `config:recommended`:
   another one first leaves that combination untested. `rebaseWhen: behind-base-branch` has the next run rebase
   every pull request that has fallen behind, so its checks run again on top of what was merged.
 - **Compatible updates in one pull request.** Every minor and patch update from 1.0 up, and every patch below
-  it, arrives in one `non-major` pull request per repository. Apart, each rewrites a neighbouring line of
+  it, arrives in one `non-major` pull request per branch. Apart, each rewrites a neighbouring line of
   `Cargo.toml`, and every merge leaves the rest conflicting until the next run rebases them. A 0.x minor changes
   the API and keeps a pull request of its own, as does a major.
 - **`kube` and `k8s-openapi` move together.** `kube` pins the `k8s-openapi` minor it builds against, so they
   arrive as one pull request, a `kube` major included, instead of two that each fail to build.
+- **Every release branch, fixes only.** Renovate works on the default branch and on each `release-X.Y` branch,
+  every one checked on its own. A release branch gets patch and digest updates and no minor or major one, so a
+  dependency tagged by release line stays on the line of the branch it is on. A newer patch is offered even where
+  a newer minor exists, in a branch of its own. Its pull requests carry the branch in the title,
+  `... (release-X.Y)`, and their branches are named `renovate/release-X.Y-...`; the configuration is read from
+  the default branch only.
 - **Requirements follow the release.** An update raises the requirement to the version it brings, `"1.0.151"` to
   `"1.0.154"`, a release inside the range included. A repository with `Cargo.lock` gets the lock file moved in
   the same pull request; one without has no other place where that release would show up. A library that must
