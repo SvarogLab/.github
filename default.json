@@ -10,9 +10,8 @@
   "rangeStrategy": "bump",
   "baseBranchPatterns": ["$default", "/^release-\\d+\\.\\d+$/"],
   "lockFileMaintenance": {
-    "description": "Moves the crates only other dependencies ask for. The default schedule ends at 04:00, before Renovate's first run of the day, and the default commit type is chore.",
+    "description": "Moves the crates only other dependencies ask for. The default commit type is chore.",
     "enabled": true,
-    "schedule": ["* * * * 1"],
     "semanticCommitType": "build"
   },
   "packageRules": [

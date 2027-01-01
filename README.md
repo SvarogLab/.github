@@ -6,7 +6,7 @@ Shared configuration for the SvarogLab and slipmesh repositories: the reusable w
 ## Renovate preset
 
 [`default.json`](default.json) is the Renovate preset these repositories share. Renovate runs self-hosted, hourly
-from 08:00 to 18:00 UTC, and only on a repository that carries its own configuration: one without is skipped, and
+around the clock, and only on a repository that carries its own configuration: one without is skipped, and
 no onboarding pull request is ever opened. It opens pull requests and never merges them.
 
 A repository opts in with a `renovate.json` at its root:
@@ -36,9 +36,9 @@ What the preset sets on top of `config:recommended`:
   `Cargo.toml`, and every merge leaves the rest conflicting until the next run rebases them. A 0.x minor changes
   the API and keeps a pull request of its own, as does a major.
 - **The lock file refreshed every Monday.** The updates above reach what `Cargo.toml` names. A crate that only
-  another dependency asks for stays at its locked version, a yanked or vulnerable one included, so once a week one
-  `lock file maintenance` pull request moves everything in `Cargo.lock` to the newest version its requirements
-  allow. Between Mondays, `cargo audit` in the shared `rust.yml` is what reports a vulnerable one.
+  another dependency asks for stays at its locked version, a yanked or vulnerable one included, so once a week,
+  before 04:00 UTC, one `lock file maintenance` pull request moves everything in `Cargo.lock` to the newest version
+  its requirements allow. Between Mondays, `cargo audit` in the shared `rust.yml` is what reports a vulnerable one.
 - **`kube` and `k8s-openapi` move together.** `kube` pins the `k8s-openapi` minor it builds against, so they
   arrive as one pull request, a `kube` major included, instead of two that each fail to build.
 - **Every release branch, fixes only.** Renovate works on the default branch and on each `release-X.Y` branch,
