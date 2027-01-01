@@ -36,7 +36,8 @@ requirement() {
   echo "$found"
 }
 
-# branches <fixture dir>: the branch names Renovate would create there, sorted, on one line.
+# branches <fixture dir>: the branch names Renovate would create there, sorted, on one line. A dry run lists the
+# lock file refresh for any Cargo.toml, a lock file next to it or not.
 branches() {
   run_renovate "$1" || return 1
   jq -rR 'fromjson? | select(.branch?) | .branch' "$tmp/renovate.log" | sort -u | paste -sd' '
@@ -92,6 +93,10 @@ fixture "$tmp/locked" lock
 got=$(requirement "$tmp/locked" serde_json) || { echo "FAIL locked requirement is raised: no result"; exit 1; }
 check "locked requirement is raised" "raised" "$([ "${got%% -> *}" != "${got##* -> }" ] && echo raised || echo "kept: $got")"
 
+# A crate only another dependency asks for has no requirement to raise; refreshing the lock file is what moves it.
+got=$(branches "$tmp/locked") || { echo "FAIL the lock file is refreshed: no result"; exit 1; }
+check "the lock file is refreshed" "renovate/lock-file-maintenance renovate/non-major" "$got"
+
 # kube pins the k8s-openapi minor it builds against. A kube major needs a k8s-openapi minor; in two branches,
 # neither builds alone.
 scratch_repo "$tmp/kube"
@@ -107,7 +112,7 @@ k8s-openapi = "0.28.0"
 TOML
 git -C "$tmp/kube" add . && git -C "$tmp/kube" commit -qm fixture
 got=$(branches "$tmp/kube") || { echo "FAIL kube and k8s-openapi share one branch: no result"; exit 1; }
-check "kube and k8s-openapi share one branch" "renovate/kube" "$got"
+check "kube and k8s-openapi share one branch" "renovate/kube renovate/lock-file-maintenance" "$got"
 
 # Compatible updates share one branch, so they cannot conflict with each other on neighbouring Cargo.toml
 # lines; a 0.x minor breaks the API and keeps a branch of its own.
@@ -126,7 +131,8 @@ base64 = "0.21.0"
 TOML
 git -C "$tmp/nonmajor" add . && git -C "$tmp/nonmajor" commit -qm fixture
 got=$(branches "$tmp/nonmajor") || { echo "FAIL compatible updates share one branch: no result"; exit 1; }
-check "compatible updates share one branch" "renovate/base64-0.x renovate/non-major" "$got"
+check "compatible updates share one branch" \
+  "renovate/base64-0.x renovate/lock-file-maintenance renovate/non-major" "$got"
 
 # A new version of the shared workflows can need new inputs or secrets from the caller, so the caller moves to
 # it by hand. The other action shows the workflow was looked up at all.
